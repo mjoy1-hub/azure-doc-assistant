@@ -38,3 +38,28 @@ gh variable set AZURE_CLIENT_ID --body (az identity show --name id-docassist-git
 gh variable set AZURE_TENANT_ID --body (az account show --query tenantId -o tsv)
 gh variable set AZURE_SUBSCRIPTION_ID --body (az account show --query id -o tsv)
 ```
+
+Logs, the app's own identity (it can only pull images), and the app itself, using an image the pipeline has already pushed:
+
+```powershell
+az monitor log-analytics workspace create --workspace-name log-docassist --resource-group rg-docassist --location uksouth
+$logId = az monitor log-analytics workspace show --workspace-name log-docassist --resource-group rg-docassist --query customerId -o tsv
+$logKey = az monitor log-analytics workspace get-shared-keys --workspace-name log-docassist --resource-group rg-docassist --query primarySharedKey -o tsv
+
+az identity create --name id-docassist-app --resource-group rg-docassist --location uksouth
+$appIdentity = az identity show --name id-docassist-app --resource-group rg-docassist --query id -o tsv
+$appPrincipal = az identity show --name id-docassist-app --resource-group rg-docassist --query principalId -o tsv
+az role assignment create --assignee-object-id $appPrincipal --assignee-principal-type ServicePrincipal --role AcrPull --scope $acrId
+
+az containerapp env create --name cae-docassist --resource-group rg-docassist --location uksouth --logs-destination log-analytics --logs-workspace-id $logId --logs-workspace-key $logKey
+$sha = git rev-parse HEAD
+az containerapp create --name ca-docassist --resource-group rg-docassist --environment cae-docassist --image "acrdocassistmjoy1.azurecr.io/docassist:$sha" --registry-server acrdocassistmjoy1.azurecr.io --user-assigned $appIdentity --registry-identity $appIdentity --ingress external --target-port 8000 --min-replicas 0 --max-replicas 1 --cpu 0.25 --memory 0.5Gi
+```
+
+Let GitHub deploy the app:
+
+```powershell
+$groupId = az group show --name rg-docassist --query id -o tsv
+az role assignment create --assignee-object-id $principalId --assignee-principal-type ServicePrincipal --role "Container Apps Contributor" --scope $groupId
+az role assignment create --assignee-object-id $principalId --assignee-principal-type ServicePrincipal --role "Managed Identity Operator" --scope $appIdentity
+```

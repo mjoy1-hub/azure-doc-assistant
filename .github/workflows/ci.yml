@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  IMAGE: acrdocassistmjoy1.azurecr.io/docassist:${{ github.sha }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -25,8 +28,6 @@ jobs:
     permissions:
       contents: read
       id-token: write # lets this job ask GitHub for its signed note (OIDC)
-    env:
-      IMAGE: acrdocassistmjoy1.azurecr.io/docassist:${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the image
@@ -52,3 +53,34 @@ jobs:
         run: |
           az acr login --name acrdocassistmjoy1
           docker push "$IMAGE"
+
+  deploy:
+    needs: [test, image]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: deploy # one deploy at a time
+    permissions:
+      id-token: write
+    steps:
+      - name: Sign in to Azure
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy the new image
+        run: az containerapp update --name ca-docassist --resource-group rg-docassist --image "$IMAGE" --output none
+      - name: Check the new commit is live and healthy
+        run: |
+          url=$(az containerapp show --name ca-docassist --resource-group rg-docassist --query properties.configuration.ingress.fqdn --output tsv)
+          # The old version keeps answering until the new one is ready, so keep asking.
+          for attempt in $(seq 20); do
+            if curl --silent --show-error --max-time 10 "https://$url/health" |
+              grep --fixed-strings "{\"status\":\"ok\",\"commit\":\"$GITHUB_SHA\"}"; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Commit $GITHUB_SHA is not live and healthy"
+          exit 1
