@@ -7,4 +7,4 @@ app = FastAPI(title="Azure doc assistant")
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "commit": os.getenv("GIT_SHA", "local")}
+    return {"status": "broken", "commit": os.getenv("GIT_SHA", "local")}
