@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The workflow only needs to read the code.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - run: uv run pytest
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image
+        run: docker build --build-arg GIT_SHA=$GITHUB_SHA --tag docassist:$GITHUB_SHA .
+      - name: Start it and check /health
+        run: |
+          docker run --detach --name app --publish 8000:8000 docassist:$GITHUB_SHA
+          curl --silent --show-error --fail --retry 10 --retry-delay 1 --retry-all-errors \
+            http://localhost:8000/health | tee health.json
+          grep --quiet "$GITHUB_SHA" health.json
+      - name: Show app logs if something failed
+        if: failure()
+        run: docker logs app
