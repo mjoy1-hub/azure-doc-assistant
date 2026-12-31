@@ -22,16 +22,33 @@ jobs:
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # lets this job ask GitHub for its signed note (OIDC)
+    env:
+      IMAGE: acrdocassistmjoy1.azurecr.io/docassist:${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the image
-        run: docker build --build-arg GIT_SHA=$GITHUB_SHA --tag docassist:$GITHUB_SHA .
+        run: docker build --build-arg GIT_SHA=$GITHUB_SHA --tag "$IMAGE" .
       - name: Start it and check /health
         run: |
-          docker run --detach --name app --publish 8000:8000 docassist:$GITHUB_SHA
+          docker run --detach --name app --publish 8000:8000 "$IMAGE"
           curl --silent --show-error --fail --retry 10 --retry-delay 1 --retry-all-errors \
             http://localhost:8000/health | tee health.json
           grep --quiet "$GITHUB_SHA" health.json
       - name: Show app logs if something failed
         if: failure()
         run: docker logs app
+      - name: Sign in to Azure
+        if: github.ref == 'refs/heads/main'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Push the tested image
+        if: github.ref == 'refs/heads/main'
+        run: |
+          az acr login --name acrdocassistmjoy1
+          docker push "$IMAGE"
