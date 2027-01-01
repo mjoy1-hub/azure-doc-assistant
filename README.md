@@ -63,3 +63,22 @@ $groupId = az group show --name rg-docassist --query id -o tsv
 az role assignment create --assignee-object-id $principalId --assignee-principal-type ServicePrincipal --role "Container Apps Contributor" --scope $groupId
 az role assignment create --assignee-object-id $principalId --assignee-principal-type ServicePrincipal --role "Managed Identity Operator" --scope $appIdentity
 ```
+
+Keep several versions running, and pin visitors to the current one so a new version gets none until the pipeline has checked it:
+
+```powershell
+az containerapp revision set-mode --name ca-docassist --resource-group rg-docassist --mode multiple
+$current = az containerapp show --name ca-docassist --resource-group rg-docassist --query properties.latestReadyRevisionName -o tsv
+az containerapp ingress traffic set --name ca-docassist --resource-group rg-docassist --revision-weight "$current=100"
+```
+
+## Roll back
+
+Find the last good version, then send visitors to it:
+
+```powershell
+az containerapp revision list --name ca-docassist --resource-group rg-docassist --query "[].{name:name, traffic:properties.trafficWeight, image:properties.template.containers[0].image}" -o table
+az containerapp ingress traffic set --name ca-docassist --resource-group rg-docassist --revision-weight "<revision name>=100"
+```
+
+Then revert the bad commit on `main`, or the next merge will ship it again.
