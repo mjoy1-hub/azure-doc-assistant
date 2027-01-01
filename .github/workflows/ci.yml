@@ -69,12 +69,14 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Deploy the new image
-        run: az containerapp update --name ca-docassist --resource-group rg-docassist --image "$IMAGE" --output none
-      - name: Check the new commit is live and healthy
+      # Traffic is pinned to a named revision, so a new one starts with no visitors.
+      - name: Start the new version with no visitors
         run: |
-          url=$(az containerapp show --name ca-docassist --resource-group rg-docassist --query properties.configuration.ingress.fqdn --output tsv)
-          # The old version keeps answering until the new one is ready, so keep asking.
+          revision=$(az containerapp update --name ca-docassist --resource-group rg-docassist --image "$IMAGE" --query properties.latestRevisionName --output tsv)
+          echo "REVISION=$revision" >> "$GITHUB_ENV"
+      - name: Check the new version on its own address
+        run: |
+          url=$(az containerapp revision show --name ca-docassist --resource-group rg-docassist --revision "$REVISION" --query properties.fqdn --output tsv)
           for attempt in $(seq 20); do
             if curl --silent --show-error --max-time 10 "https://$url/health" |
               grep --fixed-strings "{\"status\":\"ok\",\"commit\":\"$GITHUB_SHA\"}"; then
@@ -82,5 +84,7 @@ jobs:
             fi
             sleep 5
           done
-          echo "::error::Commit $GITHUB_SHA is not live and healthy"
+          echo "::error::$REVISION is not healthy, so visitors stay on the old version"
           exit 1
+      - name: Send visitors to the new version
+        run: az containerapp ingress traffic set --name ca-docassist --resource-group rg-docassist --revision-weight "$REVISION=100" --output table
